@@ -1,0 +1,14 @@
+node_modules
+.svelte-kit
+build
+.git
+.gitignore
+Dockerfile
+.dockerignore
+npm-debug.log*
+.vscode
+.cache
+.env
+.env.*
+*.log
+**/.DS_Store

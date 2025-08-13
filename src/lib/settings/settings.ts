@@ -48,6 +48,8 @@ export type Settings = {
   textEditable: boolean;
   textBoxBorders: boolean;
   displayOCR: boolean;
+  showTranslations: boolean;
+  showFurigana: boolean;
   boldFont: boolean;
   pageNum: boolean;
   charCount: boolean;
@@ -76,6 +78,8 @@ const defaultSettings: Settings = {
   displayOCR: true,
   textEditable: false,
   textBoxBorders: false,
+  showTranslations: false,
+  showFurigana: false,
   boldFont: false,
   pageNum: true,
   charCount: false,

@@ -1,11 +1,17 @@
 <script lang="ts">
   import { clamp, promptConfirmation } from '$lib/util';
+  import { browser } from '$app/environment';
   import type { Page } from '$lib/types';
   import { settings } from '$lib/settings';
   import { imageToWebp, showCropper, updateLastCard } from '$lib/anki-connect';
+  import { volumes } from '$lib/settings/volume-data';
+  import { volume as currentVolume } from '$lib/catalog';
 
   export let page: Page;
   export let src: File;
+
+  $: currentVolumeId = $currentVolume?.mokuroData.volume_uuid;
+  $: translations = currentVolumeId ? $volumes?.[currentVolumeId]?.translations : undefined;
 
   $: textBoxes = page.blocks
     .map((block) => {
@@ -23,6 +29,10 @@
       const height = ymax - ymin;
       const area = width * height;
 
+      const displayLines = $settings.showTranslations && translations
+        ? lines.map((line) => translations?.[line] || line)
+        : lines;
+
       const textBox = {
         left: `${xmin}px`,
         top: `${ymin}px`,
@@ -30,7 +40,7 @@
         height: `${height}px`,
         fontSize: $settings.fontSize === 'auto' ? `${font_size}px` : `${$settings.fontSize}pt`,
         writingMode: vertical ? 'vertical-rl' : 'horizontal-tb',
-        lines,
+        lines: displayLines,
         area
       };
 
@@ -46,6 +56,65 @@
   $: contenteditable = $settings.textEditable;
 
   $: triggerMethod = $settings.ankiConnectSettings.triggerMethod || 'both';
+
+  function escapeHtml(text: string) {
+    return text
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#039;');
+  }
+
+  function isJapanese(line: string) {
+    return /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(line);
+  }
+
+  let kuroshiro: any = undefined;
+  let kuromojiAnalyzer: any = undefined;
+  let kuroInitialized = false;
+  const furiganaCache = new Map<string, string>();
+
+  async function ensureKuroshiro() {
+    if (!browser) return;
+    if (kuroInitialized) return;
+    const [{ default: Kuroshiro }, { default: KuromojiAnalyzer }] = await Promise.all([
+      import('kuroshiro'),
+      import('kuroshiro-analyzer-kuromoji')
+    ]);
+    kuroshiro = new Kuroshiro();
+    kuromojiAnalyzer = new KuromojiAnalyzer({ dicPath: '/kuromoji/dict' });
+    await kuroshiro.init(kuromojiAnalyzer);
+    kuroInitialized = true;
+  }
+
+  async function convertLinesToFurigana(lines: string[]) {
+    if (!$settings.showFurigana) return;
+    await ensureKuroshiro();
+    const toConvert = Array.from(new Set(lines.filter((l) => isJapanese(l) && !furiganaCache.has(l))));
+    if (toConvert.length === 0) return;
+    for (const line of toConvert) {
+      try {
+        const html = await kuroshiro.convert(line, { mode: 'furigana', to: 'hiragana' });
+        furiganaCache.set(line, html);
+      } catch (_err) {
+        // Fallback: just escape the line
+        furiganaCache.set(line, escapeHtml(line));
+      }
+    }
+  }
+
+  $: if (browser && $settings.showFurigana) {
+    // Queue conversions for the currently visible text boxes
+    const allLines: string[] = [];
+    textBoxes?.forEach((tb) => allLines.push(...tb.lines));
+    convertLinesToFurigana(allLines);
+  }
+
+  function getLineHtml(line: string) {
+    const cached = furiganaCache.get(line);
+    return cached || escapeHtml(line);
+  }
 
   async function onUpdateCard(lines: string[]) {
     if ($settings.ankiConnectSettings.enabled) {
@@ -94,7 +163,11 @@
     {contenteditable}
   >
     {#each lines as line}
-      <p>{line}</p>
+      {#if $settings.showFurigana && isJapanese(line)}
+        <p>{@html getLineHtml(line)}</p>
+      {:else}
+        <p>{line}</p>
+      {/if}
     {/each}
   </div>
 {/each}

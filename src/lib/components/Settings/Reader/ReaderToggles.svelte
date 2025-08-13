@@ -7,6 +7,8 @@
     { key: 'textEditable', text: 'Editable text', value: $settings.textEditable },
     { key: 'textBoxBorders', text: 'Text box borders', value: $settings.textBoxBorders },
     { key: 'displayOCR', text: 'OCR enabled', value: $settings.displayOCR },
+    { key: 'showTranslations', text: 'Show translations', value: $settings.showTranslations },
+    { key: 'showFurigana', text: 'Show furigana (Japanese)', value: $settings.showFurigana },
     { key: 'boldFont', text: 'Bold font', value: $settings.boldFont },
     { key: 'pageNum', text: 'Show page number', value: $settings.pageNum },
     { key: 'charCount', text: 'Show character count', value: $settings.charCount },

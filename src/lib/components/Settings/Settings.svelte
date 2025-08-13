@@ -11,6 +11,7 @@
   import Stats from './Stats.svelte';
   import VolumeDefaults from './Volume/VolumeDefaults.svelte';
   import VolumeSettings from './Volume/VolumeSettings.svelte';
+  import VolumeTranslations from './Volume/VolumeTranslations.svelte';
   import About from './About.svelte';
   import QuickAccess from './QuickAccess.svelte';
   import { beforeNavigate } from '$app/navigation';
@@ -59,6 +60,7 @@
       <QuickAccess bind:hidden />
       {#if isReader()}
         <VolumeSettings />
+        <VolumeTranslations />
       {:else}
         <VolumeDefaults />
       {/if}

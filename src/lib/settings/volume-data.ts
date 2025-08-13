@@ -21,6 +21,7 @@ type VolumeData = {
   completed: boolean;
   timeReadInMinutes: number,
   settings: VolumeSettings;
+  translations?: Record<string, string>;
 }
 
 type TotalStats = {
@@ -151,6 +152,32 @@ export function updateVolumeSetting(volume: string, key: VolumeSettingsKey, valu
     };
   });
   zoomDefault();
+}
+
+export function setTranslations(volumeId: string, translations: Record<string, string>) {
+  volumes.update((prev) => {
+    const existing = prev?.[volumeId]?.translations || {};
+    return {
+      ...prev,
+      [volumeId]: {
+        ...prev[volumeId],
+        translations: { ...existing, ...translations }
+      }
+    };
+  });
+}
+
+export function clearTranslations(volumeId: string) {
+  volumes.update((prev) => {
+    if (!prev?.[volumeId]) return prev;
+    return {
+      ...prev,
+      [volumeId]: {
+        ...prev[volumeId],
+        translations: {}
+      }
+    };
+  });
 }
 
 export const totalStats = derived([volumes, page], ([$volumes, $page]) => {

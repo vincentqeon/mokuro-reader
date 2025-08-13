@@ -13,12 +13,13 @@
   let files: FileList | undefined = undefined;
 
   async function onUpload() {
-    if (files) {
-      promise = processFiles([...files]).then(() => {
+    if (draggedFiles && draggedFiles.length > 0) {
+      promise = processFiles(draggedFiles).then(() => {
         open = false;
       });
-    } else if (draggedFiles) {
-      promise = processFiles(draggedFiles).then(() => {
+    } else if (files) {
+      // Fallback: direct process if legacy single selection exists
+      promise = processFiles([...files]).then(() => {
         open = false;
       });
     }
@@ -42,7 +43,7 @@
   let filePromises: Promise<File>[];
   let draggedFiles: File[] | undefined;
   let loading = false;
-  $: disabled = loading || (!draggedFiles && !files);
+  $: disabled = loading || !(draggedFiles && draggedFiles.length > 0);
 
   const dropHandle = async (event: DragEvent) => {
     loading = true;
@@ -78,6 +79,14 @@
     loading = false;
   };
 
+  function onFileUpload(selected: FileList) {
+    const chosen = Array.from(selected || []);
+    if (!draggedFiles) draggedFiles = [];
+    draggedFiles = [...draggedFiles, ...chosen];
+    // clear legacy bound files variable if it was set
+    files = undefined;
+  }
+
   let defaultStyle =
     'flex flex-col justify-center items-center w-full h-64 bg-gray-50 rounded-lg border-2 border-gray-300 border-dashed cursor-pointer dark:hover:bg-bray-800 dark:bg-gray-700 hover:bg-gray-100 dark:border-gray-600 dark:hover:border-gray-500 dark:hover:bg-gray-600';
   let highlightStyle =
@@ -109,6 +118,10 @@
           <p>
             This will generate a <code>.mokuro</code> file for each volume processed, upload your
             manga along with the <code>.mokuro</code> files.
+          </p>
+          <p>
+            You can select your images folder first (choose directory) and then select the matching
+            <code>.mokuro</code> file (choose files). Both selections will be combined before upload.
           </p>
           <p>
             On mobile, uploading via directory is not supported so you will need to zip your manga
@@ -148,24 +161,19 @@
           d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
         /></svg
       >
-      {#if files}
+      {#if draggedFiles && draggedFiles.length > 0}
         <p class="mb-2 text-sm text-gray-500 dark:text-gray-400">
-          Upload {files.length}
-          {files.length > 1 ? 'files' : 'file'}?
-        </p>
-      {:else if draggedFiles && draggedFiles.length > 0}
-        <p class="mb-2 text-sm text-gray-500 dark:text-gray-400">
-          Upload {draggedFiles.length} hih
+          Upload {draggedFiles.length}
           {draggedFiles.length > 1 ? 'files' : 'file'}?
         </p>
       {:else if loading}
         <Spinner />
       {:else}
         <p class="mb-2 text-sm text-gray-500 dark:text-gray-400">
-          Drag and drop / <FileUpload bind:files accept=".mokuro,.zip,.cbz" multiple
-            >choose files</FileUpload
-          > /
-          <FileUpload bind:files webkitdirectory>choose directory</FileUpload>
+          Drag and drop /
+          <FileUpload onUpload={onFileUpload} accept=".mokuro,.zip,.cbz" multiple>choose files</FileUpload>
+          /
+          <FileUpload onUpload={onFileUpload} webkitdirectory>choose directory</FileUpload>
         </p>
       {/if}
     </Dropzone>
