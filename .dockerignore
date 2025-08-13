@@ -1,0 +1,20 @@
+# dependencies
+node_modules
+pnpm-lock.yaml
+yarn.lock
+
+# build outputs
+.svelte-kit
+build
+dist
+
+# misc
+.git
+.gitignore
+Dockerfile*
+docker-compose*.yml
+.env*
+.vscode
+.idea
+.DS_Store
+npm-debug.log*

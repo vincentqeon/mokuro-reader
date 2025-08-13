@@ -9,6 +9,18 @@ export * from './web-import'
 const zipTypes = ['zip', 'cbz', 'ZIP', 'CBZ'];
 const imageTypes = ['image/jpeg', 'image/png', 'image/webp'];
 
+function normalizeVolumeKeyFromRelativePath(webkitRelativePath?: string): string | undefined {
+  if (!webkitRelativePath) return undefined;
+  const parts = webkitRelativePath.split('/').filter(Boolean);
+  if (parts.length === 0) return undefined;
+  let first = parts[0];
+  // If the first segment is a file like "Vol 1.mokuro", strip extension
+  if (first.includes('.')) {
+    first = first.split('.').slice(0, -1).join('.');
+  }
+  return '/' + first;
+}
+
 export async function unzipManga(file: File) {
   const zipFileReader = new Uint8ArrayReader(new Uint8Array(await file.arrayBuffer()));
   const zipReader = new ZipReader(zipFileReader);
@@ -125,11 +137,12 @@ export async function processFiles(_files: File[]) {
         mangas.push(mokuroData.title_uuid);
       }
 
+      const volKey = '/' + (mokuroData.volume || filename);
 
-      volumes[path] = {
+      volumes[volKey] = {
         ...volumes[path],
         mokuroData,
-        volumeName: filename
+        volumeName: mokuroData.volume || filename
       };
       continue;
     }
@@ -145,19 +158,25 @@ export async function processFiles(_files: File[]) {
     if (imageTypes.includes(mimeType)) {
       if (webkitRelativePath) {
         const imageName = webkitRelativePath.split('/').at(-1);
-        let vol = ''
 
+        // Try to match existing volume key (from .mokuro) by prefix
+        let volKey = '';
         Object.keys(volumes).forEach((key) => {
           if (webkitRelativePath.startsWith(key)) {
-            vol = key
+            volKey = key;
           }
-        })
+        });
 
-        if (vol && imageName) {
-          volumes[vol] = {
-            ...volumes[vol],
+        // If no existing volume key, create one from top-level folder
+        if (!volKey) {
+          volKey = normalizeVolumeKeyFromRelativePath(webkitRelativePath) || ('/' + path);
+        }
+
+        if (volKey && imageName) {
+          volumes[volKey] = {
+            ...volumes[volKey],
             files: {
-              ...volumes[vol]?.files,
+              ...volumes[volKey]?.files,
               [imageName]: file
             }
           };
@@ -174,8 +193,12 @@ export async function processFiles(_files: File[]) {
         return;
       }
 
-      volumes[path] = {
-        ...volumes[path],
+      // Derive a consistent key from the unzipped entries' paths
+      const firstEntryPath = Object.keys(unzippedFiles)[0];
+      const normalized = normalizeVolumeKeyFromRelativePath(firstEntryPath) || ('/' + getDetails(file).filename);
+
+      volumes[normalized] = {
+        ...volumes[normalized],
         files: unzippedFiles
       };
 
@@ -183,49 +206,131 @@ export async function processFiles(_files: File[]) {
     }
   }
 
-  const vols = Object.values(volumes);
+  const volEntries = Object.entries(volumes);
 
-  if (vols.length > 0) {
-    const valid = vols.map((vol) => {
-      const { files, mokuroData, volumeName } = vol;
+  if (volEntries.length > 0) {
+    await requestPersistentStorage();
 
-      if (!mokuroData || !volumeName) {
-        showSnackbar('Missing .mokuro file');
-        return false;
+    const readyToSave: Volume[] = [];
+    const stagedMessages: string[] = [];
+    const existingStaged = await db.staging.toArray();
+
+    function getBasenamesFromFiles(files?: Record<string, File>): Set<string> {
+      const set = new Set<string>();
+      if (!files) return set;
+      for (const key of Object.keys(files)) {
+        const base = key.split('/').pop() || key;
+        set.add(base);
+      }
+      return set;
+    }
+
+    function getBasenamesFromMokuro(mokuro?: Volume['mokuroData']): Set<string> {
+      const set = new Set<string>();
+      if (!mokuro) return set;
+      for (const p of mokuro.pages || []) {
+        const base = (p.img_path || '').split('/').pop() || p.img_path;
+        if (base) set.add(base);
+      }
+      return set;
+    }
+
+    for (const [keyPath, vol] of volEntries) {
+      let staged = await db.staging.get(keyPath);
+      const merged: Partial<Volume> = {
+        mokuroData: vol.mokuroData || staged?.mokuroData,
+        volumeName: vol.volumeName || staged?.volumeName,
+        files: vol.files || staged?.files
+      };
+
+      const hasMokuro = Boolean(merged.mokuroData && merged.volumeName);
+      const hasImages = Boolean(merged.files && Object.keys(merged.files || {}).length > 0);
+
+      // Attempt to cross-link with other staged entries if keys don't match
+      if (!staged) {
+        if (hasMokuro && !hasImages) {
+          const mokuroBases = getBasenamesFromMokuro(merged.mokuroData);
+          const candidate = existingStaged.find((s) => {
+            if (!s.files || s.mokuroData) return false;
+            const fileBases = getBasenamesFromFiles(s.files);
+            // Any overlap
+            return [...mokuroBases].some((b) => fileBases.has(b));
+          });
+          if (candidate) {
+            staged = candidate;
+            merged.files = candidate.files;
+          }
+        } else if (hasImages && !hasMokuro) {
+          const fileBases = getBasenamesFromFiles(merged.files as Record<string, File>);
+          const candidate = existingStaged.find((s) => {
+            if (!s.mokuroData || s.files) return false;
+            const mokuroBases = getBasenamesFromMokuro(s.mokuroData);
+            return [...fileBases].some((b) => mokuroBases.has(b));
+          });
+          if (candidate) {
+            staged = candidate;
+            merged.mokuroData = candidate.mokuroData;
+            merged.volumeName = candidate.volumeName;
+          }
+        }
       }
 
-      if (!files) {
-        showSnackbar('Missing image files');
-        return false;
+      if (hasMokuro && hasImages) {
+        readyToSave.push(merged as Volume);
+        if (staged) await db.staging.delete(staged.id);
+      } else {
+        // Upsert staging
+        await db.staging.put({
+          id: staged?.id || keyPath,
+          mokuroData: merged.mokuroData,
+          volumeName: merged.volumeName,
+          files: merged.files
+        });
+        if (!hasMokuro && hasImages) {
+          stagedMessages.push('Images staged. Upload the corresponding .mokuro to complete.');
+        } else if (hasMokuro && !hasImages) {
+          stagedMessages.push('Metadata staged. Upload the images folder to complete.');
+        }
+      }
+    }
+
+    if (readyToSave.length > 0) {
+      // Group by manga id (title_uuid)
+      const mangasToUpdate = new Map<string, Volume[]>();
+      for (const vol of readyToSave) {
+        const titleId = vol.mokuroData.title_uuid;
+        const list = mangasToUpdate.get(titleId) || [];
+        list.push(vol);
+        mangasToUpdate.set(titleId, list);
       }
 
-      return true;
-    });
-
-    if (!valid.includes(false)) {
-      await requestPersistentStorage();
-
-      for (const key of mangas) {
-        const existingCatalog = await db.catalog.get(key);
-
+      for (const [mangaId, vols] of mangasToUpdate.entries()) {
+        const existingCatalog = await db.catalog.get(mangaId);
         const filtered = vols.filter((vol) => {
           return (
             !existingCatalog?.manga.some((manga) => {
               return manga.mokuroData.volume_uuid === vol.mokuroData.volume_uuid;
-            }) && key === vol.mokuroData.title_uuid
+            }) && mangaId === vol.mokuroData.title_uuid
           );
         });
 
+        if (filtered.length === 0) continue;
+
         if (existingCatalog) {
-          await db.catalog.update(key, { manga: [...existingCatalog.manga, ...filtered] });
+          await db.catalog.update(mangaId, { manga: [...existingCatalog.manga, ...filtered] });
         } else {
-          await db.catalog.add({ id: key, manga: filtered });
+          await db.catalog.add({ id: mangaId, manga: filtered });
         }
       }
-
       showSnackbar('Catalog updated successfully');
     }
+
+    // Show staging info if nothing saved
+    if (readyToSave.length === 0 && stagedMessages.length > 0) {
+      // Show only the first message to avoid spamming
+      showSnackbar(stagedMessages[0]);
+    }
   } else {
-    showSnackbar('Missing .mokuro file');
+    showSnackbar('No supported files found');
   }
 }

@@ -107,8 +107,9 @@
             </div>
           </div>
           <p>
-            This will generate a <code>.mokuro</code> file for each volume processed, upload your
-            manga along with the <code>.mokuro</code> files.
+            This will generate a <code>.mokuro</code> file for each volume processed. You can now
+            upload the images folder first and the <code>.mokuro</code> later, or vice-versa. We'll
+            stage partial uploads and automatically merge them once both are provided.
           </p>
           <p>
             On mobile, uploading via directory is not supported so you will need to zip your manga
